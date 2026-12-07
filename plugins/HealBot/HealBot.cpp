@@ -16,6 +16,7 @@
 #include <GWCA/Managers/PartyMgr.h>
 #include <GWCA/Managers/PlayerMgr.h>
 #include <GWCA/Managers/SkillbarMgr.h>
+#include <GWCA/Managers/UIMgr.h>
 
 #include <imgui.h>
 
@@ -67,6 +68,46 @@ namespace {
             return nullptr;
         }
         return agent->GetAsAgentLiving();
+    }
+
+    std::string WideToUtf8(const wchar_t* wide)
+    {
+        if (wide == nullptr || wide[0] == L'\0') {
+            return {};
+        }
+        const int size = WideCharToMultiByte(CP_UTF8, 0, wide, -1, nullptr, 0, nullptr, nullptr);
+        if (size <= 1) {
+            return {};
+        }
+        std::string out(static_cast<size_t>(size), '\0');
+        WideCharToMultiByte(CP_UTF8, 0, wide, -1, out.data(), size, nullptr, nullptr);
+        out.resize(static_cast<size_t>(size) - 1);
+        return out;
+    }
+
+    // Drops guild tag brackets such as "Name [TAG]" that the decoder may append.
+    std::string StripTag(std::string name)
+    {
+        const size_t bracket = name.find(" [");
+        if (bracket != std::string::npos) {
+            name.erase(bracket);
+        }
+        return name;
+    }
+
+    // Owns one shared_ptr reference for the lifetime of an async decode.
+    struct DecodeRequest {
+        std::shared_ptr<HealBot::DecodedName> target;
+    };
+
+    void __cdecl OnNameDecoded(void* param, const wchar_t* decoded)
+    {
+        std::unique_ptr<DecodeRequest> request{static_cast<DecodeRequest*>(param)};
+        if (request == nullptr || request->target == nullptr) {
+            return;
+        }
+        request->target->utf8 = StripTag(WideToUtf8(decoded));
+        request->target->ready = true;
     }
 
     bool InExplorableOrOutpost()
@@ -283,8 +324,12 @@ void HealBot::RefreshMembers()
     for (const uint32_t id : ids) {
         Member member;
         member.agent_id = id;
-        member.name = std::make_unique<GuiUtils::EncString>();
-        member.name->reset(GW::Agents::GetAgentEncName(id));
+        member.name = std::make_shared<DecodedName>();
+        const wchar_t* enc_name = GW::Agents::GetAgentEncName(id);
+        if (enc_name != nullptr && enc_name[0] != L'\0') {
+            auto* request = new DecodeRequest{member.name};
+            GW::UI::AsyncDecodeStr(enc_name, OnNameDecoded, request);
+        }
         members.push_back(std::move(member));
     }
 }
@@ -349,7 +394,8 @@ void HealBot::DrawMemberBar(Member& member, const float bar_width_px)
         draw->AddRect(origin, end, IM_COL32(255, 220, 60, 255), 0.0f, 0, 2.0f);
     }
 
-    const std::string& name = member.name ? member.name->string() : std::string{};
+    static const std::string kEmpty;
+    const std::string& name = (member.name != nullptr && member.name->ready) ? member.name->utf8 : kEmpty;
     char text[96];
     if (dead) {
         std::snprintf(text, sizeof(text), "%s (dead)", name.empty() ? "..." : name.c_str());

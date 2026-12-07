@@ -8,7 +8,6 @@
 
 #include <ToolboxUIPlugin.h>
 
-#include <Utils/EncString.h>
 
 // Click-cast unit frames (HealBot/Clique style) for the Guild Wars party.
 // Each party member gets a health bar. A click on it casts the bound skill
@@ -28,9 +27,16 @@ public:
         bool target_only = false;
     };
 
+    // Decoded display name, filled asynchronously by the game's string decoder.
+    // Shared so a late callback never touches a destroyed Member.
+    struct DecodedName {
+        std::string utf8;
+        bool ready = false;
+    };
+
     struct Member {
         uint32_t agent_id = 0;
-        std::unique_ptr<GuiUtils::EncString> name;
+        std::shared_ptr<DecodedName> name;
     };
 
     HealBot() = default;
